@@ -1,6 +1,7 @@
 const express = require('express');
 const { PrismaClient } = require('@prisma/client');
 const router = express.Router();
+const { computeCOAttainment, CO_KEYS } = require('../lib/coAttainment');
 
 router.use(express.json());
 
@@ -1800,6 +1801,27 @@ router.get('/assignment-excel/:subjectId', async (req, res) => {
 
 // Export overall CO matrix
 
+// CO attainment as JSON (same numbers as the Overall CO Excel export), used by the CO -> PO flow
+router.get('/co-attainment/:subjectId', async (req, res) => {
+  const subjectId = parseInt(req.params.subjectId, 10);
+  if (Number.isNaN(subjectId)) return res.status(400).json({ error: 'Invalid subjectId' });
+  try {
+    const [coMapping, sheets] = await Promise.all([
+      prisma.cO.findUnique({ where: { subjectId } }),
+      prisma.sheet.findMany({ where: { subjectId } }),
+    ]);
+    if (!coMapping || sheets.length === 0) {
+      return res.json({ hasSchema: Boolean(coMapping), studentCount: sheets.length, rows: [], overall: CO_KEYS.map(() => '') });
+    }
+    const rows = computeCOAttainment(sheets, coMapping);
+    const overallRow = rows[rows.length - 1];
+    res.json({ hasSchema: true, studentCount: sheets.length, rows, overall: CO_KEYS.map((k) => overallRow[k]) });
+  } catch (error) {
+    console.error('Error computing CO attainment:', error);
+    res.status(500).json({ error: 'Failed to compute CO attainment' });
+  }
+});
+
 router.get('/overall-co-matrix/:subjectId', async (req, res) => {
   try {
     const subjectId = parseInt(req.params.subjectId, 10);
@@ -1826,30 +1848,6 @@ router.get('/overall-co-matrix/:subjectId', async (req, res) => {
     const workbook = new ExcelJS.Workbook();
     const worksheet = workbook.addWorksheet('CO Matrix');
 
-    // Helper function to calculate CO level based on target score
-    const calculateCOLevel = (scores) => {
-      if (!scores.length) return '';
-      
-      const validScores = scores
-        .filter(score => score !== null && score !== undefined)
-        .map(score => parseFloat(score));
-
-      if (validScores.length === 0) return '';
-      
-      const average = Math.floor(validScores.reduce((sum, score) => sum + score, 0) / validScores.length);
-      
-      const studentsAboveTarget = scores
-        .filter(score => score !== null && score !== undefined && parseFloat(score) >= average)
-        .length;
-      const percentage = (studentsAboveTarget / scores.length) * 100;
-
-      if (percentage >= 70) return 3;
-      if (percentage >= 60) return 2;
-      if (percentage >= 50) return 1;
-      return 0;
-    };
-
-    // Set up headers
     worksheet.columns = [
       { header: 'Assessment', key: 'assessment', width: 15 },
       { header: 'CO1', key: 'co1', width: 10 },
@@ -1867,249 +1865,17 @@ router.get('/overall-co-matrix/:subjectId', async (req, res) => {
       fgColor: { argb: 'FFD3D3D3' }
     };
 
-    // Calculate MST1 CO levels
-    const mst1Row = { assessment: 'MST1' };
-    ['CO1', 'CO2', 'CO3', 'CO4', 'CO5'].forEach(co => {
-      let totalScore = 0;
-      let studentCount = 0;
-      let studentsAboveTarget = 0;
-
-      sheets.forEach(student => {
-        let coTotal = 0;
-        if (coMapping.MST1_Q1 === co && student.MST1_Q1 != null) coTotal += parseFloat(student.MST1_Q1);
-        if (coMapping.MST1_Q2 === co && student.MST1_Q2 != null) coTotal += parseFloat(student.MST1_Q2);
-        if (coMapping.MST1_Q3 === co && student.MST1_Q3 != null) coTotal += parseFloat(student.MST1_Q3);
-        
-        if (coTotal > 0) {
-          totalScore += coTotal;
-          studentCount++;
-        }
-      });
-
-      if (studentCount > 0) {
-        const targetScore = Math.floor(totalScore / studentCount);
-        let validStudents = 0;
-        studentsAboveTarget = 0;
-
-        sheets.forEach(student => {
-          let coTotal = 0;
-          let hasValidScore = false;
-          if (coMapping.MST1_Q1 === co && student.MST1_Q1 != null) {
-            coTotal += parseFloat(student.MST1_Q1);
-            hasValidScore = true;
-          }
-          if (coMapping.MST1_Q2 === co && student.MST1_Q2 != null) {
-            coTotal += parseFloat(student.MST1_Q2);
-            hasValidScore = true;
-          }
-          if (coMapping.MST1_Q3 === co && student.MST1_Q3 != null) {
-            coTotal += parseFloat(student.MST1_Q3);
-            hasValidScore = true;
-          }
-          
-          if (hasValidScore) {
-            validStudents++;
-            if (coTotal >= targetScore) {
-              studentsAboveTarget++;
-            }
-          }
-        });
-
-        const percentage = (studentsAboveTarget / validStudents) * 100;
-        if (percentage >= 70) mst1Row[co.toLowerCase()] = 3;
-        else if (percentage >= 60) mst1Row[co.toLowerCase()] = 2;
-        else if (percentage >= 50) mst1Row[co.toLowerCase()] = 1;
-        else mst1Row[co.toLowerCase()] = 0;
-      } else {
-        mst1Row[co.toLowerCase()] = '';
+    computeCOAttainment(sheets, coMapping).forEach((row) => {
+      const added = worksheet.addRow(row);
+      if (row.assessment === 'Indirect CO' || row.assessment === 'Overall CO') {
+        added.font = { bold: true };
+        added.fill = {
+          type: 'pattern',
+          pattern: 'solid',
+          fgColor: { argb: row.assessment === 'Overall CO' ? 'FFB19CD9' : 'FFFFFFFF' }
+        };
       }
     });
-
-    // Add MST1 row
-    worksheet.addRow(mst1Row);
-
-    // Similar calculations for MST2
-    const mst2Row = { assessment: 'MST2' };
-    ['CO1', 'CO2', 'CO3', 'CO4', 'CO5'].forEach(co => {
-      let totalScore = 0;
-      let studentCount = 0;
-      let studentsAboveTarget = 0;
-
-      sheets.forEach(student => {
-        let coTotal = 0;
-        if (coMapping.MST2_Q1 === co && student.MST2_Q1 != null) coTotal += parseFloat(student.MST2_Q1);
-        if (coMapping.MST2_Q2 === co && student.MST2_Q2 != null) coTotal += parseFloat(student.MST2_Q2);
-        if (coMapping.MST2_Q3 === co && student.MST2_Q3 != null) coTotal += parseFloat(student.MST2_Q3);
-        
-        if (coTotal > 0) {
-          totalScore += coTotal;
-          studentCount++;
-        }
-      });
-
-      if (studentCount > 0) {
-        const targetScore = Math.floor(totalScore / studentCount);
-        let validStudents = 0;
-        studentsAboveTarget = 0;
-
-        sheets.forEach(student => {
-          let coTotal = 0;
-          let hasValidScore = false;
-          if (coMapping.MST2_Q1 === co && student.MST2_Q1 != null) {
-            coTotal += parseFloat(student.MST2_Q1);
-            hasValidScore = true;
-          }
-          if (coMapping.MST2_Q2 === co && student.MST2_Q2 != null) {
-            coTotal += parseFloat(student.MST2_Q2);
-            hasValidScore = true;
-          }
-          if (coMapping.MST2_Q3 === co && student.MST2_Q3 != null) {
-            coTotal += parseFloat(student.MST2_Q3);
-            hasValidScore = true;
-          }
-          
-          if (hasValidScore) {
-            validStudents++;
-            if (coTotal >= targetScore) {
-              studentsAboveTarget++;
-            }
-          }
-        });
-
-        const percentage = (studentsAboveTarget / validStudents) * 100;
-        if (percentage >= 70) mst2Row[co.toLowerCase()] = 3;
-        else if (percentage >= 60) mst2Row[co.toLowerCase()] = 2;
-        else if (percentage >= 50) mst2Row[co.toLowerCase()] = 1;
-        else mst2Row[co.toLowerCase()] = 0;
-      } else {
-        mst2Row[co.toLowerCase()] = '';
-      }
-    });
-
-    // Add MST2 row
-    worksheet.addRow(mst2Row);
-
-    // Calculate Assignment CO levels
-    const assignmentRow = { assessment: 'Assignment' };
-    ['CO1', 'CO2', 'CO3', 'CO4', 'CO5'].forEach(co => {
-      const scores = sheets
-        .map(student => student[`Assignment_${co}`])
-        .filter(score => score !== null);
-      
-      assignmentRow[co.toLowerCase()] = calculateCOLevel(scores);
-    });
-    worksheet.addRow(assignmentRow);
-
-    // Add CIE Row with 30% weightage
-    const cieRow = {
-      assessment: 'CIE (30%)',
-      co1: '', co2: '', co3: '', co4: '', co5: ''
-    };
-    ['co1', 'co2', 'co3', 'co4', 'co5'].forEach(co => {
-      const mst1Score = mst1Row[co] || 0;
-      const mst2Score = mst2Row[co] || 0;
-      const mstBestScore = Math.max(mst1Score, mst2Score);
-      const assignmentScore = assignmentRow[co] || 0;
-
-      if (mstBestScore > 0 || assignmentScore > 0) {
-        const validScores = [];
-        if (mstBestScore > 0) validScores.push(mstBestScore);
-        if (assignmentScore > 0) validScores.push(assignmentScore);
-        
-        cieRow[co] = (validScores.reduce((sum, score) => sum + score, 0) / validScores.length * 0.3).toFixed(2);
-      }
-    });
-    worksheet.addRow(cieRow);
-
-    // Calculate EndSem CO levels
-    const endSemRow = { assessment: 'EndSem' };
-    ['CO1', 'CO2', 'CO3', 'CO4', 'CO5'].forEach((co, index) => {
-      const scores = sheets
-        .map(student => student[`EndSem_Q${index + 1}`])
-        .filter(score => score !== null);
-      
-      endSemRow[co.toLowerCase()] = calculateCOLevel(scores);
-    });
-    worksheet.addRow(endSemRow);
-
-    // Add EndSem 70% Row
-    const endSem70Row = {
-      assessment: 'EndSem (70%)',
-      co1: '', co2: '', co3: '', co4: '', co5: ''
-    };
-    ['co1', 'co2', 'co3', 'co4', 'co5'].forEach(co => {
-      if (endSemRow[co] !== '') {
-        endSem70Row[co] = (endSemRow[co] * 0.7).toFixed(2);
-      }
-    });
-    worksheet.addRow(endSem70Row);
-
-    // Calculate Total Row (CIE + EndSem)
-    const totalRow = {
-      assessment: 'Total (CIE + EndSem)',
-      co1: '', co2: '', co3: '', co4: '', co5: ''
-    };
-    ['co1', 'co2', 'co3', 'co4', 'co5'].forEach(co => {
-      const cieValue = parseFloat(cieRow[co] || 0);
-      const endSemValue = parseFloat(endSem70Row[co] || 0);
-      if (cieValue !== 0 || endSemValue !== 0) {
-        totalRow[co] = (cieValue + endSemValue).toFixed(2);
-      }
-    });
-    worksheet.addRow(totalRow);
-
-    // Calculate Indirect CO row
-    const indirectRow = {
-      assessment: 'Indirect CO',
-      co1: '', co2: '', co3: '', co4: '', co5: ''
-    };
-
-    // Calculate average of indirect COs for each CO
-    ['co1', 'co2', 'co3', 'co4', 'co5'].forEach((co, index) => {
-      const indirectScores = sheets
-        .map(student => student[`Indirect_CO${index + 1}`])
-        .filter(score => score !== null && score !== undefined);
-
-      if (indirectScores.length > 0) {
-        const average = indirectScores.reduce((sum, score) => sum + parseFloat(score), 0) / indirectScores.length;
-        indirectRow[co] = average.toFixed(2);
-      }
-    });
-
-    // Add Indirect CO row
-    const indirectRowAdded = worksheet.addRow(indirectRow);
-    indirectRowAdded.font = { bold: true };
-    indirectRowAdded.fill = {
-      type: 'pattern',
-      pattern: 'solid',
-      fgColor: { argb: 'FFFFFFFF' } // White background
-    };
-
-    // Calculate Overall CO (80% Direct + 20% Indirect)
-    const overallRow = {
-      assessment: 'Overall CO',
-      co1: '', co2: '', co3: '', co4: '', co5: ''
-    };
-
-    ['co1', 'co2', 'co3', 'co4', 'co5'].forEach(co => {
-      const directValue = parseFloat(totalRow[co] || 0);
-      const indirectValue = parseFloat(indirectRow[co] || 0);
-      
-      if (directValue !== 0 || indirectValue !== 0) {
-        // Calculate weighted average: 80% of direct + 20% of indirect
-        const weightedScore = (directValue * 0.8) + (indirectValue * 0.2);
-        overallRow[co] = weightedScore.toFixed(2);
-      }
-    });
-
-    // Add Overall CO row
-    const overallRowAdded = worksheet.addRow(overallRow);
-    overallRowAdded.font = { bold: true };
-    overallRowAdded.fill = {
-      type: 'pattern',
-      pattern: 'solid',
-      fgColor: { argb: 'FFB19CD9' } // Light purple background
-    };
 
     // Style the rows
     worksheet.eachRow((row, rowNumber) => {
