@@ -3,6 +3,7 @@ import axios from 'axios';
 import { Link, useNavigate } from 'react-router-dom';
 import { FileBarChart, Plus, Trash2 } from 'lucide-react';
 import { API_BASE } from '../../../../lib/api';
+import { btn } from './flowUi';
 
 const authHeaders = () => ({ Authorization: `Bearer ${localStorage.getItem('token')}` });
 
@@ -12,6 +13,7 @@ const PoReportList = () => {
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState('');
   const [error, setError] = useState('');
+  const [nameError, setNameError] = useState('');
   const navigate = useNavigate();
 
   const load = async () => {
@@ -33,7 +35,11 @@ const PoReportList = () => {
 
   const createReport = async (e) => {
     e.preventDefault();
-    if (!newName.trim()) return;
+    if (!newName.trim()) {
+      setNameError('Enter a report name first.');
+      e.currentTarget.querySelector('input')?.focus();
+      return;
+    }
     setCreating(true);
     try {
       const res = await axios.post(
@@ -71,24 +77,31 @@ const PoReportList = () => {
         </span>
       </h1>
 
-      <form onSubmit={createReport} className="mb-8 flex gap-3 items-center flex-wrap">
-        <input
-          type="text"
-          placeholder="New report name (e.g. NBA 2024 Batch Report)"
-          value={newName}
-          onChange={(e) => setNewName(e.target.value)}
-          className="flex-1 min-w-[260px] border border-neutral-300 dark:border-neutral-700 rounded-lg px-4 py-2 bg-white dark:bg-neutral-800 dark:text-white"
-        />
-        <button
-          type="submit"
-          disabled={creating || !newName.trim()}
-          className="px-4 py-2 text-white border-2 border-neutral-200 dark:border-neutral-700 rounded-lg bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-indigo-500 hover:to-violet-500 transition-all duration-300 shadow-md disabled:opacity-50 flex items-center gap-2"
-        >
-          <Plus size={16} /> {creating ? 'Creating…' : 'New Report'}
-        </button>
+      <form onSubmit={createReport} noValidate className="mb-8">
+        <label htmlFor="new-report-name" className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+          Report name
+        </label>
+        <div className="flex gap-3 items-start flex-wrap">
+          <input
+            id="new-report-name"
+            type="text"
+            placeholder="e.g. NBA 2024 Batch Report"
+            value={newName}
+            onChange={(e) => { setNewName(e.target.value); setNameError(''); }}
+            aria-invalid={Boolean(nameError)}
+            aria-describedby={nameError ? 'new-report-name-error' : undefined}
+            className={`flex-1 min-w-[260px] border rounded-lg px-4 py-2 bg-white dark:bg-neutral-800 dark:text-white placeholder:text-slate-500 dark:placeholder:text-slate-400 ${nameError ? 'border-red-500' : 'border-neutral-300 dark:border-neutral-700'}`}
+          />
+          <button type="submit" disabled={creating} className={`${btn.primary} flex items-center gap-2`}>
+            <Plus size={16} /> {creating ? 'Creating…' : 'New Report'}
+          </button>
+        </div>
+        {nameError && (
+          <p id="new-report-name-error" className="mt-1.5 text-sm text-red-600 dark:text-red-400">{nameError}</p>
+        )}
       </form>
 
-      {error && <p className="text-red-500 mb-4">{error}</p>}
+      {error && <p className="text-red-600 dark:text-red-400 mb-4">{error}</p>}
       {loading ? (
         <p className="text-slate-500 dark:text-slate-400">Loading…</p>
       ) : reports.length === 0 ? (
