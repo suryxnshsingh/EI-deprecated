@@ -3,6 +3,7 @@ import axios from 'axios';
 import { useNavigate, useParams, Link } from 'react-router-dom';
 import { ArrowLeft, Plus, Trash2, RefreshCw, FileBarChart } from 'lucide-react';
 import { API_BASE } from '../../../../lib/api';
+import { PO_COUNT } from '../../../../lib/po';
 import AddSubjectModal from './AddSubjectModal';
 
 const authHeaders = () => ({ Authorization: `Bearer ${localStorage.getItem('token')}` });
@@ -125,9 +126,9 @@ const PoReportEditor = () => {
 
   // Compute overall average across ALL subject rows in the report
   const overallAverage = (() => {
-    if (!report) return Array(12).fill('-');
+    if (!report) return Array(PO_COUNT).fill('-');
     const allRows = report.semesters.flatMap((s) => s.subjects.map((r) => r.overallPO));
-    return Array(12)
+    return Array(PO_COUNT)
       .fill()
       .map((_, i) => {
         const vals = allRows
@@ -213,7 +214,7 @@ const PoReportEditor = () => {
               <th className="border border-neutral-300 dark:border-neutral-700 px-2 py-2 dark:text-white">Category</th>
               <th className="border border-neutral-300 dark:border-neutral-700 px-2 py-2 dark:text-white">Code</th>
               <th className="border border-neutral-300 dark:border-neutral-700 px-2 py-2 dark:text-white">T/P</th>
-              {Array.from({ length: 12 }, (_, i) => (
+              {Array.from({ length: PO_COUNT }, (_, i) => (
                 <th key={i} className="border border-neutral-300 dark:border-neutral-700 px-2 py-2 dark:text-white">
                   PO{i + 1}
                 </th>
@@ -249,7 +250,7 @@ const PoReportEditor = () => {
                         </div>
                       </td>
                       <td
-                        colSpan={15}
+                        colSpan={PO_COUNT + 3}
                         className="border border-neutral-300 dark:border-neutral-700 px-2 py-4 text-center text-slate-500 dark:text-slate-400 italic"
                       >
                         No subjects yet
@@ -308,7 +309,7 @@ const PoReportEditor = () => {
                               <option value="T+P">T+P</option>
                             </select>
                           </td>
-                          {Array.from({ length: 12 }, (_, i) => (
+                          {Array.from({ length: PO_COUNT }, (_, i) => (
                             <td
                               key={i}
                               className="border border-neutral-300 dark:border-neutral-700 px-2 py-2 dark:text-white text-center"
@@ -360,7 +361,7 @@ const PoReportEditor = () => {
             {report.semesters.length === 0 && (
               <tr>
                 <td
-                  colSpan={18}
+                  colSpan={PO_COUNT + 6}
                   className="border border-neutral-300 dark:border-neutral-700 px-2 py-8 text-center text-slate-500 dark:text-slate-400"
                 >
                   No semesters yet. Add one above.
