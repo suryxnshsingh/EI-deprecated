@@ -3,9 +3,10 @@ import axios from "axios"; // Import Axios for HTTP requests
 import Label from "../ui/label";
 import Input from "../ui/input";
 import { cn } from "../../../../lib/utils";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { Eye, EyeOff } from "lucide-react"; // Import Lucide React icons
 import { API_BASE } from "../../../../lib/api";
+import { safeNextPath } from "../../../../lib/session";
 
 const Signin = () => {
   localStorage.clear();
@@ -27,6 +28,9 @@ const Signin = () => {
   const [success, setSuccess] = useState(null); // Success state
   const [showPassword, setShowPassword] = useState(false); // State to toggle password visibility
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const sessionExpired = searchParams.get("expired") === "1";
+  const nextPath = safeNextPath(searchParams.get("next"));
 
   const handleThemeToggle = () => {
     const newTheme = theme === "dark" ? "light" : "dark";
@@ -72,7 +76,7 @@ const Signin = () => {
       localStorage.setItem('lastName', payload.lastName);
       localStorage.setItem('teacherId', payload.teacherId);
       setSuccess("Sign-in successful!");
-      navigate("/teachers");
+      navigate(nextPath || "/teachers");
 
     } catch (error) {
       if (error.response && error.response.status === 400) {
@@ -149,6 +153,11 @@ const Signin = () => {
             </div>
           </LabelInputContainer>
 
+          {sessionExpired && !error && (
+            <p role="status" className="mb-3 px-3 py-2 rounded-md text-sm text-center bg-amber-50 text-amber-800 border border-amber-300 dark:bg-amber-900/20 dark:text-amber-200 dark:border-amber-700">
+              Your session expired. Sign in again to continue where you left off.
+            </p>
+          )}
           {error && <p className="text-red-500 text-center pb-2">{error}</p>}
           {success && <p className="text-green-500 text-center pb-2">{success}</p>}
 
