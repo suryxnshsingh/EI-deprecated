@@ -76,9 +76,9 @@ const SubDash = () => {
 
   const isHOD = localStorage.getItem("HOD");
 
-  // Flow: Step 1 COs -> Step 2 POs -> Step 3 Overall PO. Kept in the URL so reloads stay on the same step.
+  // Flow: Step 1 COs -> Step 2 CO attainment -> Step 3 POs -> Step 4 Overall PO. Kept in the URL so reloads stay on the same step.
   const [searchParams, setSearchParams] = useSearchParams();
-  const STEPS = ['co', 'po', 'overall'];
+  const STEPS = ['co', 'attainment', 'po', 'overall'];
   const activeStep = STEPS.includes(searchParams.get('step')) ? searchParams.get('step') : 'co';
   const goToStep = (step) => {
     setSearchParams((prev) => {
@@ -89,7 +89,7 @@ const SubDash = () => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  // What has been saved for Step 2 / Step 3, for the stepper status lines
+  // What has been saved for Step 3 / Step 4, for the stepper status lines
   const [flowStatus, setFlowStatus] = useState({ poSaved: false, committedAt: null });
   const fetchFlowStatus = async () => {
     const headers = { Authorization: `Bearer ${localStorage.getItem('token')}` };
@@ -112,7 +112,13 @@ const SubDash = () => {
       key: 'co',
       title: 'Course Outcomes',
       state: coDone ? 'done' : 'todo',
-      status: !coData ? 'Define the exam schema' : sheets.length === 0 ? 'Add student marks' : `${sheets.length} students · CO attainment ready`,
+      status: !coData ? 'Define the exam schema' : sheets.length === 0 ? 'Add student marks' : `${sheets.length} students`,
+    },
+    {
+      key: 'attainment',
+      title: 'CO Attainment',
+      state: coDone ? 'done' : 'todo',
+      status: coDone ? 'Ready to view & download' : 'Needs schema and marks',
     },
     {
       key: 'po',
@@ -229,10 +235,15 @@ const SubDash = () => {
               <List subjectId={sid} setEdit={setEdit} setEditData={setEditData} sheets={sheets} loading={loading} error={error} coData={coData} />
             </Section>
 
+            <StepFooter next={{ label: 'Continue to CO Attainment', onClick: () => goToStep('attainment') }} />
+          </>
+        )}
+
+        {activeStep === 'attainment' && (
+          <>
             <Section
-              label="C"
               title="CO attainment"
-              description="Calculated from the marks above. The Overall CO row feeds Step 2."
+              description="Calculated from the exam schema and student marks in Step 1. The Overall CO row feeds Step 3."
             >
               <COAttainmentTable subjectId={sid} refreshKey={[sheets, coData]} />
               <div className='mt-5 pt-4 border-t border-neutral-200 dark:border-neutral-800 flex flex-wrap items-center gap-2'>
@@ -247,7 +258,10 @@ const SubDash = () => {
               </div>
             </Section>
 
-            <StepFooter next={{ label: 'Continue to Program Outcomes', onClick: () => goToStep('po') }} />
+            <StepFooter
+              back={{ label: 'Course Outcomes', onClick: () => goToStep('co') }}
+              next={{ label: 'Continue to Program Outcomes', onClick: () => goToStep('po') }}
+            />
           </>
         )}
       </div>

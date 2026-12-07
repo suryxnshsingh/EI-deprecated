@@ -32,7 +32,7 @@ const POGenerator = ({ subjectId: subjectIdProp, step, onNavigate, onSaved }) =>
   const [internalTab, setInternalTab] = useState('po');
   const activeTab = tabControlled ? step : internalTab;
   const goTo = (target) => (tabControlled ? onNavigate?.(target) : setInternalTab(target));
-  // CO attainment comes from student marks (Step 1) when we know the subject
+  // CO attainment comes from student marks (Step 1, shown in Step 2) when we know the subject
   const [coInfo, setCoInfo] = useState({ loading: Boolean(subjectId), hasSchema: false, studentCount: 0, error: '' });
   const [indirectMatrix, setIndirectMatrix] = useState(
     Array(5).fill().map(() => Array(PO_COUNT).fill('-'))
@@ -421,7 +421,7 @@ const POGenerator = ({ subjectId: subjectIdProp, step, onNavigate, onSaved }) =>
             title="CO attainment"
             description={
               subjectId
-                ? 'Overall CO from Step 1 (80% direct + 20% indirect). To change it, edit student marks in Step 1.'
+                ? 'Overall CO from Step 2 (80% direct + 20% indirect). To change it, edit student marks in Step 1.'
                 : "Enter each CO's overall attainment (0–3), or upload the Overall CO Excel."
             }
             actions={
@@ -608,7 +608,7 @@ const POGenerator = ({ subjectId: subjectIdProp, step, onNavigate, onSaved }) =>
           </Section>
 
           <StepFooter
-            back={tabControlled ? { label: 'Course Outcomes', onClick: () => goTo('co') } : null}
+            back={tabControlled ? { label: 'CO Attainment', onClick: () => goTo('attainment') } : null}
             next={{ label: subjectId ? 'Save & continue to Overall PO' : 'Continue to Overall PO', onClick: continueToOverall, disabled: saveLoading }}
           >
             {subjectId && (
@@ -646,7 +646,7 @@ const POGenerator = ({ subjectId: subjectIdProp, step, onNavigate, onSaved }) =>
           )}
           <Section
             title="Overall PO attainment"
-            description="Overall = 80% Direct PO (Step 2 · C) + 20% Indirect PO (Step 2 · D)."
+            description="Overall = 80% Direct PO (Step 3 · C) + 20% Indirect PO (Step 3 · D)."
           >
             <div className="overflow-x-auto">
               <table className="table-auto border-collapse w-full min-w-[700px]">
