@@ -3,6 +3,7 @@ const { PrismaClient } = require('@prisma/client');
 const authenticateToken = require('../middleware/auth');
 const prisma = new PrismaClient();
 const router = express.Router();
+const { mergeLegacyRow, normalizeReportRow } = require('../lib/poColumns');
 
 // All routes require authentication
 router.use(authenticateToken);
@@ -112,7 +113,10 @@ router.get('/:id', async (req, res) => {
     });
     if (!report) return res.status(404).json({ error: 'Report not found' });
     if (report.teacherId !== teacherId) return res.status(403).json({ error: 'Forbidden' });
-    res.json(report);
+    res.json({
+      ...report,
+      semesters: report.semesters.map((sem) => ({ ...sem, subjects: sem.subjects.map(normalizeReportRow) })),
+    });
   } catch (error) {
     console.error('Error fetching report:', error);
     res.status(500).json({ error: 'Failed to fetch report' });
@@ -240,7 +244,7 @@ router.post('/semesters/:semId/subjects', async (req, res) => {
         subjectId,
         category: category ?? null,
         theoryPractical,
-        overallPO: snapshot.overallAverage,
+        overallPO: mergeLegacyRow(snapshot.overallAverage, 'avg'),
         order: count,
       },
       include: { subject: { select: { id: true, code: true, name: true, session: true, semester: true } } },
@@ -270,14 +274,14 @@ router.patch('/subjects/:rowId', async (req, res) => {
     if (refreshPO) {
       const snapshot = await prisma.pOSnapshot.findUnique({ where: { subjectId: owner.row.subjectId } });
       if (!snapshot) return res.status(400).json({ error: 'No committed PO snapshot for this subject' });
-      data.overallPO = snapshot.overallAverage;
+      data.overallPO = mergeLegacyRow(snapshot.overallAverage, 'avg');
     }
     const row = await prisma.reportSubject.update({
       where: { id: rowId },
       data,
       include: { subject: { select: { id: true, code: true, name: true, session: true, semester: true } } },
     });
-    res.json(row);
+    res.json(normalizeReportRow(row));
   } catch (error) {
     console.error('Error updating subject row:', error);
     res.status(500).json({ error: 'Failed to update subject row' });

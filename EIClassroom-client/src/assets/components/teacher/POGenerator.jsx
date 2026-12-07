@@ -5,6 +5,7 @@ import { useLocation } from 'react-router-dom';
 import axios from 'axios';
 import * as XLSX from 'xlsx';
 import { API_BASE } from '../../../../lib/api';
+import { PO_COUNT } from '../../../../lib/po';
 
 const POGenerator = ({ subjectId: subjectIdProp, poTab }) => {
   const location = useLocation();
@@ -13,12 +14,12 @@ const POGenerator = ({ subjectId: subjectIdProp, poTab }) => {
 
   // Initialize matrix1 with 5 rows of input cells and 1 row for average
   const [matrix1, setMatrix1] = useState(
-    Array(5).fill().map(() => Array(12).fill('-'))
+    Array(5).fill().map(() => Array(PO_COUNT).fill('-'))
   );
-  const [averageRow, setAverageRow] = useState(Array(12).fill('-'));
+  const [averageRow, setAverageRow] = useState(Array(PO_COUNT).fill('-'));
   const [matrix2, setMatrix2] = useState(Array(5).fill(''));
   const [outputMatrix, setOutputMatrix] = useState(
-    Array(6).fill().map(() => Array(12).fill('-'))
+    Array(6).fill().map(() => Array(PO_COUNT).fill('-'))
   );
   const [exportLoading, setExportLoading] = useState(false);
   const [exportError, setExportError] = useState('');
@@ -30,9 +31,9 @@ const POGenerator = ({ subjectId: subjectIdProp, poTab }) => {
   const activeTab = tabControlled ? poTab : internalTab;
   const setActiveTab = tabControlled ? () => {} : setInternalTab;
   const [indirectMatrix, setIndirectMatrix] = useState(
-    Array(5).fill().map(() => Array(12).fill('-'))
+    Array(5).fill().map(() => Array(PO_COUNT).fill('-'))
   );
-  const [indirectAverage, setIndirectAverage] = useState(Array(12).fill('-'));
+  const [indirectAverage, setIndirectAverage] = useState(Array(PO_COUNT).fill('-'));
   const [snapshot, setSnapshot] = useState(null);
   const [commitLoading, setCommitLoading] = useState(false);
   const [commitStatus, setCommitStatus] = useState('');
@@ -150,7 +151,7 @@ const POGenerator = ({ subjectId: subjectIdProp, poTab }) => {
 
   // Calculate indirect average row whenever indirectMatrix changes
   useEffect(() => {
-    const calculated = Array(12).fill().map((_, colIndex) => {
+    const calculated = Array(PO_COUNT).fill().map((_, colIndex) => {
       const validValues = indirectMatrix
         .map(row => row[colIndex])
         .filter(cell => cell !== '-' && cell !== '' && cell !== null && cell !== undefined)
@@ -165,7 +166,7 @@ const POGenerator = ({ subjectId: subjectIdProp, poTab }) => {
 
   // Calculate average row whenever matrix1 changes
   useEffect(() => {
-    const calculatedAverages = Array(12).fill().map((_, colIndex) => {
+    const calculatedAverages = Array(PO_COUNT).fill().map((_, colIndex) => {
       const validValues = matrix1
         .map(row => row[colIndex])
         .filter(cell => cell !== '-')
@@ -200,7 +201,7 @@ const POGenerator = ({ subjectId: subjectIdProp, poTab }) => {
     })];
 
     // Calculate the average row for output matrix
-    const outputAverage = Array(12).fill().map((_, colIndex) => {
+    const outputAverage = Array(PO_COUNT).fill().map((_, colIndex) => {
       const values = calculated
         .map(row => row[colIndex])
         .filter(cell => cell !== '-')
@@ -295,7 +296,7 @@ const POGenerator = ({ subjectId: subjectIdProp, poTab }) => {
       setExportError('');
       
       // Create PO headers
-      const poHeaders = Array.from({ length: 12 }, (_, i) => `PO${i + 1}`);
+      const poHeaders = Array.from({ length: PO_COUNT }, (_, i) => `PO${i + 1}`);
       
       // Send the matrix data to the export endpoint
       const response = await axios({
@@ -379,7 +380,7 @@ const POGenerator = ({ subjectId: subjectIdProp, poTab }) => {
               <thead className="bg-[#F5F5F5] dark:bg-neutral-800">
                 <tr>
                   <th className="border border-neutral-300 dark:border-neutral-700 px-3 py-2 text-gray-700 dark:text-white">#</th>
-                  {Array.from({ length: 12 }, (_, i) => (
+                  {Array.from({ length: PO_COUNT }, (_, i) => (
                     <th key={i} className="border border-neutral-300 dark:border-neutral-700 px-3 py-2 text-gray-700 dark:text-white">
                       PO{i + 1}
                     </th>
@@ -424,8 +425,8 @@ const POGenerator = ({ subjectId: subjectIdProp, poTab }) => {
       )}
 
       {activeTab === 'overall' && (() => {
-        const directAvg = outputMatrix[5] || Array(12).fill('-');
-        const overall = Array(12).fill().map((_, i) => {
+        const directAvg = outputMatrix[5] || Array(PO_COUNT).fill('-');
+        const overall = Array(PO_COUNT).fill().map((_, i) => {
           const d = directAvg[i];
           const ind = indirectAverage[i];
           const dNum = d === '-' || d === '' ? null : Number(d);
@@ -475,7 +476,7 @@ const POGenerator = ({ subjectId: subjectIdProp, poTab }) => {
                 <thead className="bg-[#F5F5F5] dark:bg-neutral-800">
                   <tr>
                     <th className="border border-neutral-300 dark:border-neutral-700 px-3 py-2 text-gray-700 dark:text-white">#</th>
-                    {Array.from({ length: 12 }, (_, i) => (
+                    {Array.from({ length: PO_COUNT }, (_, i) => (
                       <th key={i} className="border border-neutral-300 dark:border-neutral-700 px-3 py-2 text-gray-700 dark:text-white">PO{i + 1}</th>
                     ))}
                   </tr>
@@ -591,7 +592,7 @@ const POGenerator = ({ subjectId: subjectIdProp, poTab }) => {
             <thead className="bg-[#F5F5F5] dark:bg-neutral-800">
               <tr>
                 <th className="border border-neutral-300 dark:border-neutral-700 px-3 py-2 text-gray-700 dark:text-white">#</th>
-                {Array.from({ length: 12 }, (_, i) => (
+                {Array.from({ length: PO_COUNT }, (_, i) => (
                   <th key={i} className="border border-neutral-300 dark:border-neutral-700 px-3 py-2 text-gray-700 dark:text-white">PO{i + 1}</th>
                 ))}
               </tr>
@@ -644,7 +645,7 @@ const POGenerator = ({ subjectId: subjectIdProp, poTab }) => {
             <thead className="bg-[#F5F5F5] dark:bg-neutral-800">
               <tr>
                 <th className="border border-neutral-300 dark:border-neutral-700 px-3 py-2 text-gray-700 dark:text-white">#</th>
-                {Array.from({ length: 12 }, (_, i) => (
+                {Array.from({ length: PO_COUNT }, (_, i) => (
                   <th key={i} className="border border-neutral-300 dark:border-neutral-700 px-3 py-2 text-gray-700 dark:text-white">PO{i + 1}</th>
                 ))}
               </tr>

@@ -4,6 +4,7 @@ const authenticateToken = require('../middleware/auth');
 const prisma = new PrismaClient();
 const router = express.Router();
 const ExcelJS = require('exceljs');
+const { normalizePO, normalizeSnapshot } = require('../lib/poColumns');
 
 // Fetch saved PO data for a subject
 router.get('/:subjectId', authenticateToken, async (req, res) => {
@@ -12,7 +13,7 @@ router.get('/:subjectId', authenticateToken, async (req, res) => {
   try {
     const po = await prisma.pO.findUnique({ where: { subjectId } });
     if (!po) return res.status(404).json({ error: 'PO not found' });
-    res.json(po);
+    res.json(normalizePO(po));
   } catch (error) {
     console.error('Error fetching PO:', error);
     res.status(500).json({ error: 'Failed to fetch PO' });
@@ -128,7 +129,7 @@ router.get('/:subjectId/snapshot', authenticateToken, async (req, res) => {
   try {
     const snapshot = await prisma.pOSnapshot.findUnique({ where: { subjectId } });
     if (!snapshot) return res.status(404).json({ error: 'Snapshot not found' });
-    res.json(snapshot);
+    res.json(normalizeSnapshot(snapshot));
   } catch (error) {
     console.error('Error fetching PO snapshot:', error);
     res.status(500).json({ error: 'Failed to fetch PO snapshot' });
