@@ -202,7 +202,7 @@ const SubDash = () => {
                       <span className='font-semibold dark:text-white w-12'>{exam}</span>
                       {questions.map(({ q, co }) => (
                         <span key={q} className='inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-sm border border-neutral-300 dark:border-neutral-700 dark:text-slate-200'>
-                          {q} <span className='text-slate-400'>→</span> <span className='font-medium text-violet-700 dark:text-violet-300'>{co}</span>
+                          {q} <span className='text-slate-500 dark:text-slate-400' aria-hidden='true'>→</span> <span className='font-medium text-violet-700 dark:text-violet-300'>{co}</span>
                         </span>
                       ))}
                     </div>
@@ -236,7 +236,7 @@ const SubDash = () => {
             >
               <COAttainmentTable subjectId={sid} refreshKey={[sheets, coData]} />
               <div className='mt-5 pt-4 border-t border-neutral-200 dark:border-neutral-800 flex flex-wrap items-center gap-2'>
-                <span className='text-sm text-slate-500 dark:text-slate-400 mr-1'>Download Excel:</span>
+                <span className='text-sm text-slate-600 dark:text-slate-400 mr-1'>Download Excel:</span>
                 <button className={btn.small} onClick={() => downloadMST1(sid)}>MST1</button>
                 <button className={btn.small} onClick={() => downloadMST2(sid)}>MST2</button>
                 <button className={btn.small} onClick={() => downloadAssignment(sid)}>Assignment</button>

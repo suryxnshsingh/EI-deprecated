@@ -4,7 +4,7 @@ import { Check } from 'lucide-react';
 
 export const btn = {
   primary:
-    'px-4 py-2 text-white rounded-lg bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-indigo-500 hover:to-violet-500 transition-all duration-300 shadow-md hover:shadow-indigo-500/20 disabled:opacity-50 disabled:cursor-not-allowed',
+    'px-4 py-2 text-white font-medium rounded-lg bg-violet-700 hover:bg-violet-800 dark:bg-violet-600 dark:hover:bg-violet-500 transition-colors disabled:opacity-50 disabled:cursor-not-allowed',
   secondary:
     'px-4 py-2 rounded-lg border border-neutral-300 dark:border-neutral-700 text-slate-700 dark:text-slate-200 bg-white dark:bg-neutral-900 hover:bg-neutral-100 dark:hover:bg-neutral-800 transition-colors disabled:opacity-50 disabled:cursor-not-allowed',
   small:
@@ -31,7 +31,7 @@ export const Section = ({ label, title, description, actions, children }) => (
         )}
         <div className="min-w-0">
           <h2 className="font-semibold dark:text-white">{title}</h2>
-          {description && <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">{description}</p>}
+          {description && <p className="text-sm text-slate-600 dark:text-slate-400 mt-0.5">{description}</p>}
         </div>
       </div>
       {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
@@ -100,11 +100,11 @@ export const FlowStepper = ({ steps, active, onSelect }) => (
                 {s.state === 'done' ? <Check size={16} strokeWidth={3} /> : i + 1}
               </span>
               <span className="min-w-0">
-                <span className={`block text-xs font-medium uppercase tracking-wide ${isActive ? 'text-violet-600 dark:text-violet-300' : 'text-slate-400'}`}>
+                <span className={`block text-xs font-medium uppercase tracking-wide ${isActive ? 'text-violet-700 dark:text-violet-300' : 'text-slate-600 dark:text-slate-400'}`}>
                   Step {i + 1}
                 </span>
                 <span className="block font-semibold dark:text-white truncate">{s.title}</span>
-                <span className="block text-xs text-slate-500 dark:text-slate-400 truncate">{s.status}</span>
+                <span className="block text-xs text-slate-600 dark:text-slate-400 truncate">{s.status}</span>
               </span>
             </button>
             {i < steps.length - 1 && (
