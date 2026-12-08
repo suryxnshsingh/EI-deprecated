@@ -1,13 +1,13 @@
 import React, { useState, useEffect, useCallback } from 'react'
-import { useParams } from 'react-router-dom'
+import { useParams, useSearchParams } from 'react-router-dom'
 import axios from 'axios'
 import { useNavigate } from 'react-router-dom'
 import { FaTrash, FaEdit, FaFileUpload, FaFileDownload } from "react-icons/fa";
-import { IoStatsChart } from "react-icons/io5";
 import { IoMdPersonAdd } from "react-icons/io";
 import { useDropzone } from 'react-dropzone';
 import POGenerator from './teacher/POGenerator';
 import { API_BASE } from '../../../lib/api';
+import { FlowStepper, Section, StepFooter, Notice, btn, cell } from './teacher/flowUi';
 
 const SubDash = () => {
   const { subjectId } = useParams();
@@ -24,7 +24,6 @@ const SubDash = () => {
   const [upload, setUpload] = useState(false);
   const [uploadSuccess, setUploadSuccess] = useState(null);
   const [uploadError, setUploadError] = useState(null);
-  const [activeTab, setActiveTab] = useState('co');
   const [subjectMeta, setSubjectMeta] = useState(null);
 
   const fetchData = async () => {
@@ -77,6 +76,73 @@ const SubDash = () => {
 
   const isHOD = localStorage.getItem("HOD");
 
+  // Flow: Step 1 COs -> Step 2 CO attainment -> Step 3 POs -> Step 4 Overall PO. Kept in the URL so reloads stay on the same step.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const STEPS = ['co', 'attainment', 'po', 'overall'];
+  const activeStep = STEPS.includes(searchParams.get('step')) ? searchParams.get('step') : 'co';
+  const goToStep = (step) => {
+    setSearchParams((prev) => {
+      const next = new URLSearchParams(prev);
+      next.set('step', step);
+      return next;
+    }, { replace: true });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  // What has been saved for Step 3 / Step 4, for the stepper status lines
+  const [flowStatus, setFlowStatus] = useState({ poSaved: false, committedAt: null });
+  const fetchFlowStatus = async () => {
+    const headers = { Authorization: `Bearer ${localStorage.getItem('token')}` };
+    const [po, snap] = await Promise.allSettled([
+      axios.get(`${API_BASE}/api/po/${sid}`, { headers }),
+      axios.get(`${API_BASE}/api/po/${sid}/snapshot`, { headers }),
+    ]);
+    setFlowStatus({
+      poSaved: po.status === 'fulfilled',
+      committedAt: snap.status === 'fulfilled' ? snap.value.data.updatedAt : null,
+    });
+  };
+  useEffect(() => {
+    if (!Number.isNaN(sid)) fetchFlowStatus();
+  }, [sid]);
+
+  const coDone = Boolean(coData) && sheets.length > 0;
+  const steps = [
+    {
+      key: 'co',
+      title: 'Course Outcomes',
+      state: coDone ? 'done' : 'todo',
+      status: !coData ? 'Define the exam schema' : sheets.length === 0 ? 'Add student marks' : `${sheets.length} students`,
+    },
+    {
+      key: 'attainment',
+      title: 'CO Attainment',
+      state: coDone ? 'done' : 'todo',
+      status: coDone ? 'Ready to view & download' : 'Needs schema and marks',
+    },
+    {
+      key: 'po',
+      title: 'Program Outcomes',
+      state: flowStatus.poSaved ? 'done' : 'todo',
+      status: flowStatus.poSaved ? 'Mapping & indirect PO saved' : 'Map COs to POs, rate indirect POs',
+    },
+    {
+      key: 'overall',
+      title: 'Overall PO',
+      state: flowStatus.committedAt ? 'done' : 'todo',
+      status: flowStatus.committedAt
+        ? `Committed ${new Date(flowStatus.committedAt).toLocaleDateString()}`
+        : 'Combine & commit to PO report',
+    },
+  ];
+
+  const schemaSummary = coData
+    ? ['MST1', 'MST2'].map((exam) => ({
+        exam,
+        questions: ['Q1', 'Q2', 'Q3'].map((q) => ({ q, co: coData[`${exam}_${q}`] || '—' })),
+      }))
+    : [];
+
   return (
     <div className="w-[calc(100vw-120px)] max-w-[calc(100vw-120px)] min-w-0 min-h-screen h-full pb-12 poppins overflow-x-hidden">
       {create && <AddStudentPopup setCreate={setCreate} subjectId={sid} fetchData={fetchData} />}
@@ -115,120 +181,147 @@ const SubDash = () => {
           </div>
         )}
 
-        {/* CO / PO Tabs */}
-        <div className="mt-4 mx-6 border-b border-neutral-300 dark:border-neutral-700 flex gap-2">
-          {[
-            { key: 'co', label: 'CO' },
-            { key: 'po-direct', label: 'PO Direct' },
-            { key: 'po-indirect', label: 'PO Indirect' },
-            { key: 'po-overall', label: 'PO Overall' },
-          ].map((tab) => (
-            <button
-              key={tab.key}
-              onClick={() => setActiveTab(tab.key)}
-              className={`px-4 py-2 font-medium transition-colors border-b-2 -mb-px ${
-                activeTab === tab.key
-                  ? 'border-violet-600 text-violet-600 dark:text-violet-400'
-                  : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-black dark:hover:text-white'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
+        <FlowStepper steps={steps} active={activeStep} onSelect={goToStep} />
 
-        {(activeTab === 'po-direct' || activeTab === 'po-indirect' || activeTab === 'po-overall') && (
-          <POGenerator
-            subjectId={sid}
-            poTab={activeTab === 'po-direct' ? 'direct' : activeTab === 'po-indirect' ? 'indirect' : 'overall'}
-          />
+        {(activeStep === 'po' || activeStep === 'overall') && (
+          <POGenerator subjectId={sid} step={activeStep} onNavigate={goToStep} onSaved={fetchFlowStatus} />
         )}
 
-        <div className={activeTab === 'co' ? '' : 'hidden'}>
+        {activeStep === 'co' && (
+          <>
+            <Section
+              label="A"
+              title="Exam schema"
+              description="Which CO each MST question tests. Assignment, EndSem and indirect marks are already one column per CO."
+              actions={
+                <button className={coData ? btn.small : btn.primary} onClick={() => setSchema(true)}>
+                  {coData ? 'Edit schema' : 'Define exam schema'}
+                </button>
+              }
+            >
+              {!coData ? (
+                <Notice>Define the exam schema first. CO attainment cannot be calculated without it.</Notice>
+              ) : (
+                <div className='flex flex-wrap gap-x-8 gap-y-3'>
+                  {schemaSummary.map(({ exam, questions }) => (
+                    <div key={exam} className='flex items-center gap-2 flex-wrap'>
+                      <span className='font-semibold dark:text-white w-12'>{exam}</span>
+                      {questions.map(({ q, co }) => (
+                        <span key={q} className='inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-sm border border-neutral-300 dark:border-neutral-700 dark:text-slate-200'>
+                          {q} <span className='text-slate-500 dark:text-slate-400' aria-hidden='true'>→</span> <span className='font-medium text-violet-700 dark:text-violet-300'>{co}</span>
+                        </span>
+                      ))}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </Section>
 
-        {!coData && (
-          <div className="text-center mx-10 w-[90%] mt-4 px-4 py-2 bg-red-100 dark:bg-red-900 text-red-800 border border-red-800 dark:text-red-200 dark:border-red-200 rounded-lg">
-            Please define exam schema first
-          </div>
+            <Section
+              label="B"
+              title="Student marks"
+              description="MST, assignment, end-sem and indirect (survey) marks for every student."
+              actions={
+                <>
+                  <button className={`${btn.small} inline-flex items-center gap-2`} onClick={() => setCreate(true)}>
+                    <IoMdPersonAdd /> Add student
+                  </button>
+                  <button className={`${btn.small} inline-flex items-center gap-2`} onClick={() => setUpload(true)}>
+                    <FaFileUpload /> Upload Excel
+                  </button>
+                </>
+              }
+            >
+              <List subjectId={sid} setEdit={setEdit} setEditData={setEditData} sheets={sheets} loading={loading} error={error} coData={coData} />
+            </Section>
+
+            <StepFooter next={{ label: 'Continue to CO Attainment', onClick: () => goToStep('attainment') }} />
+          </>
         )}
 
-        {/* Add Data Section */}
-
-          <div className='mb-4 mt-4 px-4 mx-2'>
-            <h2 className='text-lg font-semibold dark:text-white mb-2 flex items-center'>
-            <IoMdPersonAdd className='mr-2 text-violet-600'/>
-              <span className='bg-gradient-to-r from-violet-600 to-indigo-600 text-transparent bg-clip-text'>Add Data</span>
-            </h2>
-            <div className='flex justify-start gap-4'>
-              <button 
-                className='w-48 px-4 py-2 text-white border-2 border-neutral-200 dark:border-neutral-700 rounded-lg bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-indigo-500 hover:to-violet-500 transition-all duration-300 shadow-md hover:shadow-indigo-500/20'
-                onClick={() => setSchema(true)}
-              >
-                Define Exam Schema
-              </button>
-              <button
-                className='w-48 px-4 py-2 text-white border-2 border-neutral-200 dark:border-neutral-700 rounded-lg bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-indigo-500 hover:to-violet-500 transition-all duration-300 shadow-md hover:shadow-indigo-500/20'
-                onClick={() => setCreate(true)}
-              >
-                Add Student
-              </button>
-              <button
-                className='w-48 px-4 py-2 text-white border-2 border-neutral-200 dark:border-neutral-700 rounded-lg bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-indigo-500 hover:to-violet-500 transition-all duration-300 shadow-md hover:shadow-indigo-500/20'
-                onClick={() => setUpload(true)}
-              >
-                <FaFileUpload className="inline-block mr-2" />
-                Upload Excel
-              </button>
-            </div>
-          </div>
-
-        {/* Excel Sheets Section */}
-        <div className='px-4 pt-4 mx-2 w-11/12'>
-          <h2 className='text-lg font-semibold dark:text-white mb-2 flex items-center'>
-          <IoStatsChart className='mr-2 text-violet-600'/>
-            <span className='bg-gradient-to-r from-violet-600 to-indigo-600 text-transparent bg-clip-text'>Excel Sheets</span>
-          </h2>
-          <div className='grid lg:grid-cols-8 md:grid-cols-4 grid-cols-2 gap-4'>
-            <button className='px-4 py-2 text-white border-2 border-neutral-200 dark:border-neutral-700 rounded-lg bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-indigo-500 hover:to-violet-500 transition-all duration-300 shadow-md hover:shadow-indigo-500/20'
-              onClick={() => overallSheet(sid)}>
-              Export All
-            </button>
-            <button className='px-4 py-2 text-white border-2 border-neutral-200 dark:border-neutral-700 rounded-lg bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-indigo-500 hover:to-violet-500 transition-all duration-300 shadow-md hover:shadow-indigo-500/20'
-              onClick={() => downloadMST1(sid)}>
-              MST1
-            </button>
-            <button className='px-4 py-2 text-white border-2 border-neutral-200 dark:border-neutral-700 rounded-lg bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-indigo-500 hover:to-violet-500 transition-all duration-300 shadow-md hover:shadow-indigo-500/20'
-              onClick={() => downloadMST2(sid)}>
-              MST2
-            </button>
-            <button className='px-4 py-2 text-white border-2 border-neutral-200 dark:border-neutral-700 rounded-lg bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-indigo-500 hover:to-violet-500 transition-all duration-300 shadow-md hover:shadow-indigo-500/20'
-              onClick={() => downloadAssignment(sid)}>
-              Assignment
-            </button>
-            <button className='px-4 py-2 text-white border-2 border-neutral-200 dark:border-neutral-700 rounded-lg bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-indigo-500 hover:to-violet-500 transition-all duration-300 shadow-md hover:shadow-indigo-500/20'
-              onClick={() => downloadEndSem(sid)}>
-              EndSem
-            </button>
-            <button
-              className='px-4 py-2 text-white border-2 border-neutral-200 dark:border-neutral-700 rounded-lg bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-indigo-500 hover:to-violet-500 transition-all duration-300 shadow-md hover:shadow-indigo-500/20'
-              onClick={() => downloadCOMatrix(sid)}
+        {activeStep === 'attainment' && (
+          <>
+            <Section
+              title="CO attainment"
+              description="Calculated from the exam schema and student marks in Step 1. The Overall CO row feeds Step 3."
             >
-              Direct CO
-            </button>
-            <button
-              className='px-4 py-2 text-white border-2 border-neutral-200 dark:border-neutral-700 rounded-lg bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-indigo-500 hover:to-violet-500 transition-all duration-300 shadow-md hover:shadow-indigo-500/20'
-              onClick={() => downloadOverallCO(sid)}
-            >
-              Overall CO
-            </button>
-          </div>
-        </div>
-        <List subjectId={sid} setEdit={setEdit} setEditData={setEditData} sheets={sheets} loading={loading} error={error} coData={coData} />
-        </div>
+              <COAttainmentTable subjectId={sid} refreshKey={[sheets, coData]} />
+              <div className='mt-5 pt-4 border-t border-neutral-200 dark:border-neutral-800 flex flex-wrap items-center gap-2'>
+                <span className='text-sm text-slate-600 dark:text-slate-400 mr-1'>Download Excel:</span>
+                <button className={btn.small} onClick={() => downloadMST1(sid)}>MST1</button>
+                <button className={btn.small} onClick={() => downloadMST2(sid)}>MST2</button>
+                <button className={btn.small} onClick={() => downloadAssignment(sid)}>Assignment</button>
+                <button className={btn.small} onClick={() => downloadEndSem(sid)}>EndSem</button>
+                <button className={btn.small} onClick={() => downloadCOMatrix(sid)}>Direct CO</button>
+                <button className={btn.small} onClick={() => downloadOverallCO(sid)}>Overall CO</button>
+                <button className={btn.small} onClick={() => overallSheet(sid)}>All marks</button>
+              </div>
+            </Section>
+
+            <StepFooter
+              back={{ label: 'Course Outcomes', onClick: () => goToStep('co') }}
+              next={{ label: 'Continue to Program Outcomes', onClick: () => goToStep('po') }}
+            />
+          </>
+        )}
       </div>
     </div>
   )
 }
+
+// Read-only CO attainment breakdown (same numbers as the Overall CO Excel)
+const COAttainmentTable = ({ subjectId, refreshKey }) => {
+  const [state, setState] = useState({ loading: true, error: '', data: null });
+
+  useEffect(() => {
+    let cancelled = false;
+    axios
+      .get(`${API_BASE}/api/operation/co-attainment/${subjectId}`)
+      .then(({ data }) => !cancelled && setState({ loading: false, error: '', data }))
+      .catch(() => !cancelled && setState({ loading: false, error: 'Could not calculate CO attainment.', data: null }));
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [subjectId, ...refreshKey]);
+
+  if (state.loading) return <p className='text-slate-500 dark:text-slate-400'>Calculating…</p>;
+  if (state.error) return <Notice>{state.error}</Notice>;
+  if (!state.data.rows.length) {
+    return (
+      <Notice>
+        {state.data.hasSchema ? 'Add student marks to see CO attainment.' : 'Define the exam schema and add student marks to see CO attainment.'}
+      </Notice>
+    );
+  }
+
+  const emphasis = {
+    'Total (CIE + EndSem)': 'bg-[#F5F5F5] dark:bg-neutral-800 font-semibold',
+    'Overall CO': 'bg-violet-50 dark:bg-violet-900/20 font-semibold',
+  };
+  const labels = { 'Total (CIE + EndSem)': 'Direct CO (CIE + EndSem)' };
+
+  return (
+    <div className='overflow-x-auto'>
+      <table className='table-auto border-collapse w-full'>
+        <thead className='bg-[#F5F5F5] dark:bg-neutral-800'>
+          <tr>
+            <th className={cell.th}>Assessment</th>
+            {['CO1', 'CO2', 'CO3', 'CO4', 'CO5'].map((co) => <th key={co} className={cell.th}>{co}</th>)}
+          </tr>
+        </thead>
+        <tbody>
+          {state.data.rows.map((row) => (
+            <tr key={row.assessment} className={emphasis[row.assessment] || 'bg-white dark:bg-black'}>
+              <td className={cell.rowLabel}>{labels[row.assessment] || row.assessment}</td>
+              {['co1', 'co2', 'co3', 'co4', 'co5'].map((k) => (
+                <td key={k} className={`${cell.td} text-center`}>{row[k] === '' ? '-' : row[k]}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+};
 
 const UploadExcelPopup = ({ setUpload, subjectId, setUploadSuccess, setUploadError, fetchData }) => {
   const [uploading, setUploading] = useState(false);
@@ -348,7 +441,7 @@ const List = ({ subjectId, setEdit, setEditData, sheets, loading, error, coData 
 
   if (loading) {
     return (
-      <div className="m-4 p-3 bg-[#F5F5F5] dark:bg-neutral-800 rounded-lg mt-8 flex justify-center items-center">
+      <div className="flex justify-center items-center py-4">
         <div className="dark:text-white">Loading...</div>
       </div>
     );
@@ -356,15 +449,15 @@ const List = ({ subjectId, setEdit, setEditData, sheets, loading, error, coData 
 
   if (error) {
     return (
-      <div className="m-4 p-3 bg-[#F5F5F5] dark:bg-neutral-800 rounded-lg mt-8">
+      <div className="py-4">
         <div className="text-red-500 text-center">{error}</div>
       </div>
     );
   }
 
   return (
-    <div className="m-4 md:mr-20 p-3 bg-[#F5F5F5] dark:bg-neutral-900 rounded-lg mt-8 border-[1px] dark:border-neutral-700">
-      <div className="relative overflow-x-auto mx-2">
+    <div>
+      <div className="relative overflow-x-auto">
       <table className="w-full text-sm text-left rtl:text-right text-neutral-900 ">
         <thead className="text-gray-700 dark:text-white uppercase bg-grey-500 ">
           <tr className="rounded-lg">

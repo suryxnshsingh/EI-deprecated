@@ -1,16 +1,18 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { IoStatsChart } from "react-icons/io5";
 import { FaFileUpload } from "react-icons/fa";
 import { useLocation } from 'react-router-dom';
 import axios from 'axios';
 import * as XLSX from 'xlsx';
 import { API_BASE } from '../../../../lib/api';
 import { PO_COUNT } from '../../../../lib/po';
+import { Section, StepFooter, Notice, btn, cell } from './flowUi';
 
-const POGenerator = ({ subjectId: subjectIdProp, poTab }) => {
+// step: 'po' (CO attainment -> mapping -> direct + indirect PO) or 'overall' (combine + commit).
+// When embedded in the subject page the parent controls the step; standalone it has its own toggle.
+const POGenerator = ({ subjectId: subjectIdProp, step, onNavigate, onSaved }) => {
   const location = useLocation();
   const subjectId = subjectIdProp || new URLSearchParams(location.search).get('subject');
-  const tabControlled = Boolean(poTab);
+  const tabControlled = Boolean(step);
 
   // Initialize matrix1 with 5 rows of input cells and 1 row for average
   const [matrix1, setMatrix1] = useState(
@@ -27,9 +29,11 @@ const POGenerator = ({ subjectId: subjectIdProp, poTab }) => {
   const [saveLoading, setSaveLoading] = useState(false);
   const [saveStatus, setSaveStatus] = useState('');
   const [loadingExisting, setLoadingExisting] = useState(Boolean(subjectId));
-  const [internalTab, setInternalTab] = useState('direct');
-  const activeTab = tabControlled ? poTab : internalTab;
-  const setActiveTab = tabControlled ? () => {} : setInternalTab;
+  const [internalTab, setInternalTab] = useState('po');
+  const activeTab = tabControlled ? step : internalTab;
+  const goTo = (target) => (tabControlled ? onNavigate?.(target) : setInternalTab(target));
+  // CO attainment comes from student marks (Step 1, shown in Step 2) when we know the subject
+  const [coInfo, setCoInfo] = useState({ loading: Boolean(subjectId), hasSchema: false, studentCount: 0, error: '' });
   const [indirectMatrix, setIndirectMatrix] = useState(
     Array(5).fill().map(() => Array(PO_COUNT).fill('-'))
   );
@@ -58,9 +62,9 @@ const POGenerator = ({ subjectId: subjectIdProp, poTab }) => {
         const response = await axios.get(`${API_BASE}/api/po/${subjectId}`, {
           headers: { Authorization: `Bearer ${localStorage.getItem('token')}` },
         });
-        const { matrix1: savedM1, matrix2: savedM2, indirectMatrix: savedIM } = response.data;
+        // matrix2 (CO attainment) is not restored: it is always recalculated from student marks
+        const { matrix1: savedM1, indirectMatrix: savedIM } = response.data;
         if (Array.isArray(savedM1) && savedM1.length === 5) setMatrix1(savedM1);
-        if (Array.isArray(savedM2) && savedM2.length === 5) setMatrix2(savedM2);
         if (Array.isArray(savedIM) && savedIM.length === 5) setIndirectMatrix(savedIM);
       } catch (err) {
         if (err?.response?.status !== 404) {
@@ -71,6 +75,22 @@ const POGenerator = ({ subjectId: subjectIdProp, poTab }) => {
       }
     };
     fetchPO();
+  }, [subjectId]);
+
+  // Pull the current CO attainment (Overall CO row) calculated from student marks
+  useEffect(() => {
+    if (!subjectId) return;
+    const fetchCOAttainment = async () => {
+      try {
+        const { data } = await axios.get(`${API_BASE}/api/operation/co-attainment/${subjectId}`);
+        setMatrix2(data.overall.map((v) => (v === '' || v === null || v === undefined ? '' : String(v))));
+        setCoInfo({ loading: false, hasSchema: data.hasSchema, studentCount: data.studentCount, error: '' });
+      } catch (err) {
+        console.error('Failed to load CO attainment:', err);
+        setCoInfo({ loading: false, hasSchema: false, studentCount: 0, error: 'Could not load CO attainment' });
+      }
+    };
+    fetchCOAttainment();
   }, [subjectId]);
 
   // Load existing PO snapshot (final-report table) for this subject
@@ -91,11 +111,13 @@ const POGenerator = ({ subjectId: subjectIdProp, poTab }) => {
     fetchSnapshot();
   }, [subjectId]);
 
+  // Committing also saves the mapping + indirect data, so the report always matches what was saved
   const commitSnapshot = async (directAverage, indirectAverageArr, overallAverage) => {
     if (!subjectId) return;
     try {
       setCommitLoading(true);
       setCommitStatus('');
+      if (!(await savePO())) throw new Error('Save failed');
       const response = await axios.post(
         `${API_BASE}/api/po/${subjectId}/snapshot`,
         { directAverage, indirectAverage: indirectAverageArr, overallAverage },
@@ -103,6 +125,7 @@ const POGenerator = ({ subjectId: subjectIdProp, poTab }) => {
       );
       setSnapshot(response.data);
       setCommitStatus('Committed to final report');
+      onSaved?.();
     } catch (err) {
       console.error('Failed to commit PO snapshot:', err);
       setCommitStatus('Failed to commit');
@@ -112,7 +135,7 @@ const POGenerator = ({ subjectId: subjectIdProp, poTab }) => {
   };
 
   const savePO = async () => {
-    if (!subjectId) return;
+    if (!subjectId) return false;
     try {
       setSaveLoading(true);
       setSaveStatus('');
@@ -122,9 +145,12 @@ const POGenerator = ({ subjectId: subjectIdProp, poTab }) => {
         { headers: { Authorization: `Bearer ${localStorage.getItem('token')}` } }
       );
       setSaveStatus('Saved');
+      onSaved?.();
+      return true;
     } catch (err) {
       console.error('Failed to save PO:', err);
       setSaveStatus('Failed to save');
+      return false;
     } finally {
       setSaveLoading(false);
     }
@@ -334,369 +360,343 @@ const POGenerator = ({ subjectId: subjectIdProp, poTab }) => {
 
   const rowHeaders = ["CO1", "CO2", "CO3", "CO4", "CO5", "Average"];
 
+  const directAvg = outputMatrix[5] || Array(PO_COUNT).fill('-');
+  const overall = Array(PO_COUNT).fill().map((_, i) => {
+    const d = directAvg[i];
+    const ind = indirectAverage[i];
+    const dNum = d === '-' || d === '' ? null : Number(d);
+    const iNum = ind === '-' || ind === '' ? null : Number(ind);
+    if (dNum === null && iNum === null) return '-';
+    if (dNum === null) return iNum.toFixed(2);
+    if (iNum === null) return dNum.toFixed(2);
+    return (0.8 * dNum + 0.2 * iNum).toFixed(2);
+  });
+  const snapshotDate = snapshot?.updatedAt ? new Date(snapshot.updatedAt).toLocaleString() : null;
+  const isStale = snapshot && JSON.stringify(snapshot.overallAverage) !== JSON.stringify(overall);
+  const hasCOAttainment = matrix2.some((v) => v !== '' && v !== null && v !== undefined);
+  const poHeaderCells = Array.from({ length: PO_COUNT }, (_, i) => (
+    <th key={i} className={cell.th}>PO{i + 1}</th>
+  ));
+
+  const continueToOverall = async () => {
+    if (subjectId && !(await savePO())) return;
+    goTo('overall');
+  };
+
   return (
     <div className="w-full max-w-full min-w-0 pb-12 poppins overflow-x-hidden">
       {!tabControlled && (
-        <h1 className="text-3xl font-bold dark:text-white pt-6 text-center">
-          PO Generator{subjectId ? ` — ${subjectId}` : ''}
-        </h1>
+        <>
+          <h1 className="text-3xl font-bold dark:text-white pt-6 text-center">
+            PO Generator{subjectId ? ` — ${subjectId}` : ''}
+          </h1>
+          <div className="mt-6 mx-6 border-b border-neutral-300 dark:border-neutral-700 flex gap-2">
+            {[
+              { key: 'po', label: 'Program Outcomes' },
+              { key: 'overall', label: 'Overall PO' },
+            ].map((tab) => (
+              <button
+                key={tab.key}
+                onClick={() => setInternalTab(tab.key)}
+                className={`px-4 py-2 font-medium transition-colors border-b-2 -mb-px ${
+                  activeTab === tab.key
+                    ? 'border-violet-600 text-violet-600 dark:text-violet-400'
+                    : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-black dark:hover:text-white'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        </>
       )}
       {loadingExisting && (
-        <p className="text-center text-slate-500 dark:text-slate-400 mt-2">Loading saved PO…</p>
+        <p className="text-center text-slate-500 dark:text-slate-400 mt-4">Loading saved PO…</p>
       )}
 
-      {!tabControlled && (
-        <div className="mt-6 mx-6 border-b border-neutral-300 dark:border-neutral-700 flex gap-2">
-          {[
-            { key: 'direct', label: 'Direct PO' },
-            { key: 'indirect', label: 'Indirect PO' },
-            { key: 'overall', label: 'Overall PO' },
-          ].map((tab) => (
-            <button
-              key={tab.key}
-              onClick={() => setActiveTab(tab.key)}
-              className={`px-4 py-2 font-medium transition-colors border-b-2 -mb-px ${
-                activeTab === tab.key
-                  ? 'border-violet-600 text-violet-600 dark:text-violet-400'
-                  : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-black dark:hover:text-white'
-              }`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
-      )}
-
-      {activeTab === 'indirect' && (
-        <div className="mx-6 mt-8">
-          <h2 className="text-lg font-semibold dark:text-white mb-4 flex items-center">
-            <IoStatsChart className="mr-2 text-violet-600" />
-            <span className="bg-gradient-to-r from-violet-600 to-indigo-600 text-transparent bg-clip-text">
-              Indirect PO Attainment
-            </span>
-          </h2>
-          <div className="overflow-x-auto">
-            <table className="table-auto border-collapse border border-neutral-300 dark:border-neutral-700 w-full min-w-[700px]">
-              <thead className="bg-[#F5F5F5] dark:bg-neutral-800">
-                <tr>
-                  <th className="border border-neutral-300 dark:border-neutral-700 px-3 py-2 text-gray-700 dark:text-white">#</th>
-                  {Array.from({ length: PO_COUNT }, (_, i) => (
-                    <th key={i} className="border border-neutral-300 dark:border-neutral-700 px-3 py-2 text-gray-700 dark:text-white">
-                      PO{i + 1}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {indirectMatrix.map((row, rowIndex) => (
-                  <tr key={rowIndex} className="bg-white dark:bg-black">
-                    <td className="border border-neutral-300 dark:border-neutral-700 px-3 py-2 font-semibold dark:text-white whitespace-nowrap">
-                      {indirectRowLabels[rowIndex]}
-                    </td>
-                    {row.map((cell, colIndex) => (
-                      <td key={colIndex} className="border border-neutral-300 dark:border-neutral-700 px-3 py-2">
-                        <select
-                          value={cell}
-                          onChange={(e) => handleIndirectChange(rowIndex, colIndex, e.target.value)}
-                          className="border border-neutral-300 dark:border-neutral-700 rounded px-2 py-1 w-full bg-white dark:bg-neutral-800 dark:text-white"
-                        >
-                          <option value="-">-</option>
-                          <option value="0">0</option>
-                          <option value="1">1</option>
-                          <option value="2">2</option>
-                          <option value="3">3</option>
-                        </select>
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-                <tr className="bg-[#F5F5F5] dark:bg-neutral-800">
-                  <td className="border border-neutral-300 dark:border-neutral-700 px-3 py-2 font-semibold dark:text-white">Average</td>
-                  {indirectAverage.map((cell, colIndex) => (
-                    <td key={colIndex} className="border border-neutral-300 dark:border-neutral-700 px-3 py-2 dark:text-white">
-                      {cell}
-                    </td>
-                  ))}
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {activeTab === 'overall' && (() => {
-        const directAvg = outputMatrix[5] || Array(PO_COUNT).fill('-');
-        const overall = Array(PO_COUNT).fill().map((_, i) => {
-          const d = directAvg[i];
-          const ind = indirectAverage[i];
-          const dNum = d === '-' || d === '' ? null : Number(d);
-          const iNum = ind === '-' || ind === '' ? null : Number(ind);
-          if (dNum === null && iNum === null) return '-';
-          if (dNum === null) return iNum.toFixed(2);
-          if (iNum === null) return dNum.toFixed(2);
-          return (0.8 * dNum + 0.2 * iNum).toFixed(2);
-        });
-        const snapshotDate = snapshot?.updatedAt ? new Date(snapshot.updatedAt).toLocaleString() : null;
-        const isStale = snapshot && JSON.stringify(snapshot.overallAverage) !== JSON.stringify(overall);
-        return (
-          <div className="mx-6 mt-8">
-            <div className={`mb-4 px-4 py-3 rounded-lg border ${
-              !snapshot
-                ? 'bg-amber-50 dark:bg-amber-900/20 border-amber-400 dark:border-amber-700 text-amber-800 dark:text-amber-200'
-                : isStale
-                ? 'bg-orange-50 dark:bg-orange-900/20 border-orange-400 dark:border-orange-700 text-orange-800 dark:text-orange-200'
-                : 'bg-green-50 dark:bg-green-900/20 border-green-400 dark:border-green-700 text-green-800 dark:text-green-200'
-            }`}>
-              {!snapshot && (
-                <p className="text-sm">
-                  <strong>Not committed yet.</strong> Once you've verified the Direct and Indirect PO data,
-                  commit this snapshot to the final report table so it appears in the PO Report Generator.
-                </p>
-              )}
-              {snapshot && isStale && (
-                <p className="text-sm">
-                  <strong>Snapshot is out of date.</strong> Last committed {snapshotDate}. The current values
-                  differ from the committed snapshot — re-commit to refresh the final report.
-                </p>
-              )}
-              {snapshot && !isStale && (
-                <p className="text-sm">
-                  <strong>Committed to final report.</strong> Last committed {snapshotDate}.
-                </p>
-              )}
-            </div>
-            <h2 className="text-lg font-semibold dark:text-white mb-4 flex items-center">
-              <IoStatsChart className="mr-2 text-violet-600" />
-              <span className="bg-gradient-to-r from-violet-600 to-indigo-600 text-transparent bg-clip-text">
-                Overall PO Attainment (80% Direct + 20% Indirect)
-              </span>
-            </h2>
-            <div className="overflow-x-auto bg-[#F5F5F5] dark:bg-neutral-900 rounded-lg p-4 border-[1px] border-neutral-300 dark:border-neutral-700">
-              <table className="table-auto border-collapse border border-neutral-300 dark:border-neutral-700 w-full min-w-[700px]">
+      {activeTab === 'po' && (
+        <>
+          <Section
+            label="A"
+            title="CO attainment"
+            description={
+              subjectId
+                ? 'Overall CO from Step 2 (80% direct + 20% indirect). To change it, edit student marks in Step 1.'
+                : "Enter each CO's overall attainment (0–3), or upload the Overall CO Excel."
+            }
+            actions={
+              !subjectId && (
+                <>
+                  <button onClick={handleUploadButtonClick} className={`${btn.small} flex items-center gap-2`}>
+                    <FaFileUpload /> Upload Overall CO Excel
+                  </button>
+                  <input type="file" ref={fileInputRef} className="hidden" accept=".xlsx,.xls" onChange={handleFileUpload} />
+                </>
+              )
+            }
+          >
+            {uploadError && <p className="text-red-500 mb-3">{uploadError}</p>}
+            {subjectId && coInfo.error && <Notice>{coInfo.error}</Notice>}
+            {subjectId && !coInfo.loading && !coInfo.error && !hasCOAttainment && (
+              <div className="mb-4">
+                <Notice>
+                  No CO attainment yet.{' '}
+                  {coInfo.hasSchema ? 'Add student marks' : 'Define the exam schema and add student marks'} in Step 1 first.
+                  {tabControlled && (
+                    <button onClick={() => goTo('co')} className="ml-2 underline font-medium">
+                      Go to Step 1
+                    </button>
+                  )}
+                </Notice>
+              </div>
+            )}
+            <div className="overflow-x-auto">
+              <table className="table-auto border-collapse w-full">
                 <thead className="bg-[#F5F5F5] dark:bg-neutral-800">
                   <tr>
-                    <th className="border border-neutral-300 dark:border-neutral-700 px-3 py-2 text-gray-700 dark:text-white">#</th>
-                    {Array.from({ length: PO_COUNT }, (_, i) => (
-                      <th key={i} className="border border-neutral-300 dark:border-neutral-700 px-3 py-2 text-gray-700 dark:text-white">PO{i + 1}</th>
+                    {Array.from({ length: 5 }, (_, i) => (
+                      <th key={i} className={cell.th}>CO{i + 1}</th>
                     ))}
                   </tr>
                 </thead>
                 <tbody>
                   <tr className="bg-white dark:bg-black">
-                    <td className="border border-neutral-300 dark:border-neutral-700 px-3 py-2 font-semibold dark:text-white whitespace-nowrap">Direct (80%)</td>
-                    {directAvg.map((cell, i) => (
-                      <td key={i} className="border border-neutral-300 dark:border-neutral-700 px-3 py-2 dark:text-white">{cell}</td>
-                    ))}
-                  </tr>
-                  <tr className="bg-white dark:bg-black">
-                    <td className="border border-neutral-300 dark:border-neutral-700 px-3 py-2 font-semibold dark:text-white whitespace-nowrap">Indirect (20%)</td>
-                    {indirectAverage.map((cell, i) => (
-                      <td key={i} className="border border-neutral-300 dark:border-neutral-700 px-3 py-2 dark:text-white">{cell}</td>
-                    ))}
-                  </tr>
-                  <tr className="bg-[#F5F5F5] dark:bg-neutral-800">
-                    <td className="border border-neutral-300 dark:border-neutral-700 px-3 py-2 font-semibold dark:text-white">Overall</td>
-                    {overall.map((cell, i) => (
-                      <td key={i} className="border border-neutral-300 dark:border-neutral-700 px-3 py-2 font-semibold dark:text-white">{cell}</td>
+                    {matrix2.map((value, colIndex) => (
+                      <td key={colIndex} className={`${cell.td} text-center`}>
+                        {subjectId ? (
+                          coInfo.loading ? '…' : value === '' ? '-' : value
+                        ) : (
+                          <input
+                            type="number"
+                            step="0.01"
+                            value={value}
+                            onChange={(e) => handleMatrix2Change(colIndex, e.target.value)}
+                            className={cell.input}
+                          />
+                        )}
+                      </td>
                     ))}
                   </tr>
                 </tbody>
               </table>
             </div>
-            {subjectId && (
-              <div className="mt-6 flex gap-4 items-center flex-wrap">
-                <button
-                  className="px-4 py-2 text-white border-2 border-neutral-200 dark:border-neutral-700 rounded-lg bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-indigo-500 hover:to-violet-500 transition-all duration-300 shadow-md hover:shadow-indigo-500/20 disabled:opacity-50 disabled:cursor-not-allowed"
-                  onClick={() => commitSnapshot(directAvg, indirectAverage, overall)}
-                  disabled={commitLoading}
-                >
-                  {commitLoading
-                    ? 'Committing...'
-                    : snapshot
-                    ? 'Re-commit to Final Report'
-                    : 'Commit to Final Report'}
-                </button>
-                {commitStatus && (
-                  <span className={commitStatus.startsWith('Committed') ? 'text-green-500' : 'text-red-500'}>
-                    {commitStatus}
-                  </span>
-                )}
-              </div>
-            )}
-          </div>
-        );
-      })()}
+          </Section>
 
-      <div className={activeTab === 'direct' ? '' : 'hidden'}>
-
-      {/* Overall CO Attainment (Previously Second Matrix) */}
-      <div className="mb-8 mt-8 mx-6">
-        <h2 className="text-lg font-semibold dark:text-white mb-4 flex items-center">
-          <IoStatsChart className="mr-2 text-violet-600" />
-          <span className="bg-gradient-to-r from-violet-600 to-indigo-600 text-transparent bg-clip-text">Overall CO Attainment</span>
-        </h2>
-        <div className="flex items-center gap-4 mb-4">
-          <button
-            onClick={handleUploadButtonClick}
-            className="px-4 py-2 text-white border-2 border-neutral-200 dark:border-neutral-700 rounded-lg bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-indigo-500 hover:to-violet-500 transition-all duration-300 shadow-md hover:shadow-indigo-500/20 flex items-center gap-2"
+          <Section
+            label="B"
+            title="CO–PO mapping"
+            description="How strongly each CO supports each PO: 1 low, 2 medium, 3 high, – not related."
           >
-            <FaFileUpload /> Upload CO Report
-          </button>
-          <input 
-            type="file" 
-            ref={fileInputRef} 
-            className="hidden" 
-            accept=".xlsx,.xls" 
-            onChange={handleFileUpload} 
-          />
-          {uploadError && <span className="text-red-500">{uploadError}</span>}
-        </div>
-        <div className="overflow-x-auto">
-          <table className="table-auto border-collapse border border-neutral-300 dark:border-neutral-700 w-full">
-            <thead className="bg-[#F5F5F5] dark:bg-neutral-800">
-              <tr>
-                {Array.from({ length: 5 }, (_, i) => (
-                  <th key={i} className="border border-neutral-300 dark:border-neutral-700 px-3 py-2 text-gray-700 dark:text-white">CO{i + 1}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              <tr className="bg-white dark:bg-black">
-                {matrix2.map((cell, colIndex) => (
-                  <td key={colIndex} className="border border-neutral-300 dark:border-neutral-700 px-3 py-2">
-                    <input
-                      type="number"
-                      step="0.01"
-                      value={cell}
-                      onChange={(e) =>
-                        handleMatrix2Change(colIndex, e.target.value)
-                      }
-                      className="border border-neutral-300 dark:border-neutral-700 rounded px-2 py-1 w-full bg-white dark:bg-neutral-800 dark:text-white"
-                    />
-                  </td>
-                ))}
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {/* CO-PO Articulation Matrix (Previously First Matrix) */}
-      <div className="mb-8 mx-6">
-        <h2 className="text-lg font-semibold dark:text-white mb-4 flex items-center">
-          <IoStatsChart className="mr-2 text-violet-600" />
-          <span className="bg-gradient-to-r from-violet-600 to-indigo-600 text-transparent bg-clip-text">CO-PO Articulation Matrix</span>
-        </h2>
-        <div className="overflow-x-auto">
-          <table className="table-auto border-collapse border border-neutral-300 dark:border-neutral-700 w-full min-w-[700px]">
-            <thead className="bg-[#F5F5F5] dark:bg-neutral-800">
-              <tr>
-                <th className="border border-neutral-300 dark:border-neutral-700 px-3 py-2 text-gray-700 dark:text-white">#</th>
-                {Array.from({ length: PO_COUNT }, (_, i) => (
-                  <th key={i} className="border border-neutral-300 dark:border-neutral-700 px-3 py-2 text-gray-700 dark:text-white">PO{i + 1}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {/* Render the editable rows (CO1-CO5) */}
-              {matrix1.map((row, rowIndex) => (
-                <tr key={rowIndex} className="bg-white dark:bg-black">
-                  <td className="border border-neutral-300 dark:border-neutral-700 px-3 py-2 font-semibold dark:text-white">{rowHeaders[rowIndex]}</td>
-                  {row.map((cell, colIndex) => (
-                    <td key={colIndex} className="border border-neutral-300 dark:border-neutral-700 px-3 py-2">
-                      <select
-                        value={cell}
-                        onChange={(e) =>
-                          handleMatrix1Change(rowIndex, colIndex, e.target.value)
-                        }
-                        className="border border-neutral-300 dark:border-neutral-700 rounded px-2 py-1 w-full bg-white dark:bg-neutral-800 dark:text-white"
-                      >
-                        <option value="-">-</option>
-                        <option value="1">1</option>
-                        <option value="2">2</option>
-                        <option value="3">3</option>
-                      </select>
-                    </td>
+            <div className="overflow-x-auto">
+              <table className="table-auto border-collapse w-full min-w-[700px]">
+                <thead className="bg-[#F5F5F5] dark:bg-neutral-800">
+                  <tr>
+                    <th className={cell.th}>CO</th>
+                    {poHeaderCells}
+                  </tr>
+                </thead>
+                <tbody>
+                  {matrix1.map((row, rowIndex) => (
+                    <tr key={rowIndex} className="bg-white dark:bg-black">
+                      <td className={cell.rowLabel}>{rowHeaders[rowIndex]}</td>
+                      {row.map((value, colIndex) => (
+                        <td key={colIndex} className="border border-neutral-300 dark:border-neutral-700 px-2 py-1.5">
+                          <select
+                            value={value}
+                            onChange={(e) => handleMatrix1Change(rowIndex, colIndex, e.target.value)}
+                            className={cell.input}
+                          >
+                            <option value="-">-</option>
+                            <option value="1">1</option>
+                            <option value="2">2</option>
+                            <option value="3">3</option>
+                          </select>
+                        </td>
+                      ))}
+                    </tr>
                   ))}
-                </tr>
-              ))}
-              {/* Render the average row (read-only) */}
-              <tr className="bg-[#F5F5F5] dark:bg-neutral-800">
-                <td className="border border-neutral-300 dark:border-neutral-700 px-3 py-2 font-semibold dark:text-white">{rowHeaders[5]}</td>
-                {averageRow.map((cell, colIndex) => (
-                  <td key={colIndex} className="border border-neutral-300 dark:border-neutral-700 px-3 py-2 dark:text-white">
-                    {cell}
-                  </td>
-                ))}
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
+                  <tr className="bg-[#F5F5F5] dark:bg-neutral-800">
+                    <td className={cell.rowLabel}>Average</td>
+                    {averageRow.map((value, colIndex) => (
+                      <td key={colIndex} className={`${cell.td} text-center`}>{value}</td>
+                    ))}
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </Section>
 
-      {/* Output Matrix */}
-      <div className="mx-6">
-        <h2 className="text-lg font-semibold dark:text-white mb-4 flex items-center">
-          <IoStatsChart className="mr-2 text-violet-600" />
-          <span className="bg-gradient-to-r from-violet-600 to-indigo-600 text-transparent bg-clip-text">CO-PO Attainment Matrix</span>
-        </h2>
-        <div className="overflow-x-auto bg-[#F5F5F5] dark:bg-neutral-900 rounded-lg p-4 border-[1px] border-neutral-300 dark:border-neutral-700">
-          <table className="table-auto border-collapse border border-neutral-300 dark:border-neutral-700 w-full min-w-[700px]">
-            <thead className="bg-[#F5F5F5] dark:bg-neutral-800">
-              <tr>
-                <th className="border border-neutral-300 dark:border-neutral-700 px-3 py-2 text-gray-700 dark:text-white">#</th>
-                {Array.from({ length: PO_COUNT }, (_, i) => (
-                  <th key={i} className="border border-neutral-300 dark:border-neutral-700 px-3 py-2 text-gray-700 dark:text-white">PO{i + 1}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {outputMatrix.map((row, rowIndex) => (
-                <tr key={rowIndex} className={rowIndex === 5 ? "bg-[#F5F5F5] dark:bg-neutral-800" : "bg-white dark:bg-black"}>
-                  <td className="border border-neutral-300 dark:border-neutral-700 px-3 py-2 font-semibold dark:text-white">{rowHeaders[rowIndex]}</td>
-                  {row.map((cell, colIndex) => (
-                    <td key={colIndex} className="border border-neutral-300 dark:border-neutral-700 px-3 py-2 dark:text-white">
-                      {cell}
-                    </td>
+          <Section
+            label="C"
+            title="Direct PO attainment"
+            description="Each cell = mapping × CO attainment ÷ 3. The last row is the direct attainment of each PO."
+            actions={
+              <button className={btn.small} onClick={exportToExcel} disabled={exportLoading}>
+                {exportLoading ? 'Exporting…' : 'Export to Excel'}
+              </button>
+            }
+          >
+            {exportError && <p className="text-red-500 mb-3">{exportError}</p>}
+            <div className="overflow-x-auto">
+              <table className="table-auto border-collapse w-full min-w-[700px]">
+                <thead className="bg-[#F5F5F5] dark:bg-neutral-800">
+                  <tr>
+                    <th className={cell.th}>CO</th>
+                    {poHeaderCells}
+                  </tr>
+                </thead>
+                <tbody>
+                  {outputMatrix.map((row, rowIndex) => (
+                    <tr
+                      key={rowIndex}
+                      className={rowIndex === 5 ? 'bg-violet-50 dark:bg-violet-900/20 font-semibold' : 'bg-white dark:bg-black'}
+                    >
+                      <td className={cell.rowLabel}>{rowIndex === 5 ? 'Direct PO' : rowHeaders[rowIndex]}</td>
+                      {row.map((value, colIndex) => (
+                        <td key={colIndex} className={`${cell.td} text-center`}>{value}</td>
+                      ))}
+                    </tr>
                   ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
-      
-      </div>
+                </tbody>
+              </table>
+            </div>
+          </Section>
 
-      {/* Action Buttons (shared across tabs) */}
-      <div className="mt-8 mx-6">
-        <div className="flex gap-4 items-center flex-wrap">
-          {activeTab === 'direct' && (
-            <button
-              className="px-4 py-2 text-white border-2 border-neutral-200 dark:border-neutral-700 rounded-lg bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-indigo-500 hover:to-violet-500 transition-all duration-300 shadow-md hover:shadow-indigo-500/20 disabled:opacity-50 disabled:cursor-not-allowed"
-              onClick={exportToExcel}
-              disabled={exportLoading}
-            >
-              {exportLoading ? 'Exporting...' : 'Export to Excel'}
-            </button>
+          <Section
+            label="D"
+            title="Indirect PO attainment"
+            description="Survey ratings (0–3) from each stakeholder group. The last row is the indirect attainment of each PO."
+          >
+            <div className="overflow-x-auto">
+              <table className="table-auto border-collapse w-full min-w-[700px]">
+                <thead className="bg-[#F5F5F5] dark:bg-neutral-800">
+                  <tr>
+                    <th className={cell.th}>Survey</th>
+                    {poHeaderCells}
+                  </tr>
+                </thead>
+                <tbody>
+                  {indirectMatrix.map((row, rowIndex) => (
+                    <tr key={rowIndex} className="bg-white dark:bg-black">
+                      <td className={cell.rowLabel}>{indirectRowLabels[rowIndex]}</td>
+                      {row.map((value, colIndex) => (
+                        <td key={colIndex} className="border border-neutral-300 dark:border-neutral-700 px-2 py-1.5">
+                          <select
+                            value={value}
+                            onChange={(e) => handleIndirectChange(rowIndex, colIndex, e.target.value)}
+                            className={cell.input}
+                          >
+                            <option value="-">-</option>
+                            <option value="0">0</option>
+                            <option value="1">1</option>
+                            <option value="2">2</option>
+                            <option value="3">3</option>
+                          </select>
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                  <tr className="bg-violet-50 dark:bg-violet-900/20 font-semibold">
+                    <td className={cell.rowLabel}>Indirect PO</td>
+                    {indirectAverage.map((value, colIndex) => (
+                      <td key={colIndex} className={`${cell.td} text-center`}>{value}</td>
+                    ))}
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </Section>
+
+          <StepFooter
+            back={tabControlled ? { label: 'CO Attainment', onClick: () => goTo('attainment') } : null}
+            next={{ label: subjectId ? 'Save & continue to Overall PO' : 'Continue to Overall PO', onClick: continueToOverall, disabled: saveLoading }}
+          >
+            {subjectId && (
+              <button className={btn.secondary} onClick={savePO} disabled={saveLoading}>
+                {saveLoading ? 'Saving…' : 'Save'}
+              </button>
+            )}
+            {saveStatus && (
+              <span className={saveStatus === 'Saved' ? 'text-green-600 dark:text-green-400' : 'text-red-500'}>{saveStatus}</span>
+            )}
+          </StepFooter>
+        </>
+      )}
+
+      {activeTab === 'overall' && (
+        <>
+          {subjectId && (
+            <div className="mx-6 mt-6">
+              {!snapshot && (
+                <Notice tone="warn">
+                  <strong>Not committed yet.</strong> Check the numbers below, then commit them so this subject can be added in the PO Report Generator.
+                </Notice>
+              )}
+              {snapshot && isStale && (
+                <Notice tone="stale">
+                  <strong>Out of date.</strong> Last committed {snapshotDate}, but the values have changed since. Commit again to update the report.
+                </Notice>
+              )}
+              {snapshot && !isStale && (
+                <Notice tone="ok">
+                  <strong>Committed.</strong> Last committed {snapshotDate}.
+                </Notice>
+              )}
+            </div>
           )}
-          {subjectId && activeTab !== 'overall' && (
-            <button
-              className="px-4 py-2 text-white border-2 border-neutral-200 dark:border-neutral-700 rounded-lg bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-indigo-500 hover:to-violet-500 transition-all duration-300 shadow-md hover:shadow-indigo-500/20 disabled:opacity-50 disabled:cursor-not-allowed"
-              onClick={savePO}
-              disabled={saveLoading}
-            >
-              {saveLoading ? 'Saving...' : (activeTab === 'indirect' ? 'Save Indirect PO' : 'Save PO')}
-            </button>
-          )}
-          {saveStatus && (
-            <span className={saveStatus === 'Saved' ? 'text-green-500' : 'text-red-500'}>
-              {saveStatus}
-            </span>
-          )}
-          {exportError && <span className="text-red-500">{exportError}</span>}
-        </div>
-      </div>
+          <Section
+            title="Overall PO attainment"
+            description="Overall = 80% Direct PO (Step 3 · C) + 20% Indirect PO (Step 3 · D)."
+          >
+            <div className="overflow-x-auto">
+              <table className="table-auto border-collapse w-full min-w-[700px]">
+                <thead className="bg-[#F5F5F5] dark:bg-neutral-800">
+                  <tr>
+                    <th className={cell.th}></th>
+                    {poHeaderCells}
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr className="bg-white dark:bg-black">
+                    <td className={cell.rowLabel}>Direct PO × 80%</td>
+                    {directAvg.map((value, i) => (
+                      <td key={i} className={`${cell.td} text-center`}>{value}</td>
+                    ))}
+                  </tr>
+                  <tr className="bg-white dark:bg-black">
+                    <td className={cell.rowLabel}>Indirect PO × 20%</td>
+                    {indirectAverage.map((value, i) => (
+                      <td key={i} className={`${cell.td} text-center`}>{value}</td>
+                    ))}
+                  </tr>
+                  <tr className="bg-violet-50 dark:bg-violet-900/20">
+                    <td className={cell.rowLabel}>Overall PO</td>
+                    {overall.map((value, i) => (
+                      <td key={i} className={`${cell.td} text-center font-semibold`}>{value}</td>
+                    ))}
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </Section>
+          <StepFooter back={{ label: 'Program Outcomes', onClick: () => goTo('po') }}>
+            {subjectId && (
+              <button
+                className={btn.primary}
+                onClick={() => commitSnapshot(directAvg, indirectAverage, overall)}
+                disabled={commitLoading}
+              >
+                {commitLoading ? 'Committing…' : snapshot ? 'Save & re-commit to PO report' : 'Save & commit to PO report'}
+              </button>
+            )}
+            {commitStatus && (
+              <span className={commitStatus.startsWith('Committed') ? 'text-green-600 dark:text-green-400' : 'text-red-500'}>
+                {commitStatus}
+              </span>
+            )}
+          </StepFooter>
+        </>
+      )}
     </div>
   );
 };

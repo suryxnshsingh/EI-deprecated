@@ -3,6 +3,7 @@ import axios from 'axios';
 import { useNavigate, useParams, Link } from 'react-router-dom';
 import { ArrowLeft, Plus, Trash2, RefreshCw, FileBarChart } from 'lucide-react';
 import { API_BASE } from '../../../../lib/api';
+import { btn } from './flowUi';
 import { PO_COUNT } from '../../../../lib/po';
 import AddSubjectModal from './AddSubjectModal';
 
@@ -17,6 +18,7 @@ const PoReportEditor = () => {
   const [renaming, setRenaming] = useState(false);
   const [newName, setNewName] = useState('');
   const [newSemesterLabel, setNewSemesterLabel] = useState('');
+  const [semesterError, setSemesterError] = useState('');
   const [addingToSemesterId, setAddingToSemesterId] = useState(null);
 
   const load = async () => {
@@ -58,7 +60,11 @@ const PoReportEditor = () => {
 
   const addSemester = async (e) => {
     e.preventDefault();
-    if (!newSemesterLabel.trim()) return;
+    if (!newSemesterLabel.trim()) {
+      setSemesterError('Enter a semester name first.');
+      e.currentTarget.querySelector('input')?.focus();
+      return;
+    }
     try {
       await axios.post(
         `${API_BASE}/api/reports/${reportId}/semesters`,
@@ -69,6 +75,7 @@ const PoReportEditor = () => {
       load();
     } catch (err) {
       console.error(err);
+      setSemesterError(err?.response?.data?.error || 'Could not add the semester. Try again.');
     }
   };
 
@@ -141,7 +148,7 @@ const PoReportEditor = () => {
   })();
 
   if (loading) return <div className="p-8 dark:text-white">Loading…</div>;
-  if (error) return <div className="p-8 text-red-500">{error}</div>;
+  if (error) return <div className="p-8 text-red-600 dark:text-red-400">{error}</div>;
   if (!report) return null;
 
   // Flat numbering across all semesters (matches the reference image)
@@ -187,21 +194,28 @@ const PoReportEditor = () => {
         </button>
       </div>
 
-      <form onSubmit={addSemester} className="mb-6 flex gap-3 items-center flex-wrap">
-        <input
-          type="text"
-          placeholder='Add semester (e.g. "III SEM July-Dec 2021")'
-          value={newSemesterLabel}
-          onChange={(e) => setNewSemesterLabel(e.target.value)}
-          className="flex-1 min-w-[260px] border border-neutral-300 dark:border-neutral-700 rounded-lg px-4 py-2 bg-white dark:bg-neutral-800 dark:text-white"
-        />
-        <button
-          type="submit"
-          disabled={!newSemesterLabel.trim()}
-          className="px-4 py-2 text-white rounded-lg bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-indigo-500 hover:to-violet-500 disabled:opacity-50 flex items-center gap-2"
-        >
-          <Plus size={16} /> Add Semester
-        </button>
+      <form onSubmit={addSemester} noValidate className="mb-6">
+        <label htmlFor="new-semester-label" className="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+          Semester name
+        </label>
+        <div className="flex gap-3 items-start flex-wrap">
+          <input
+            id="new-semester-label"
+            type="text"
+            placeholder='e.g. "III SEM July-Dec 2021"'
+            value={newSemesterLabel}
+            onChange={(e) => { setNewSemesterLabel(e.target.value); setSemesterError(''); }}
+            aria-invalid={Boolean(semesterError)}
+            aria-describedby={semesterError ? 'new-semester-label-error' : undefined}
+            className={`flex-1 min-w-[260px] border rounded-lg px-4 py-2 bg-white dark:bg-neutral-800 dark:text-white placeholder:text-slate-500 dark:placeholder:text-slate-400 ${semesterError ? 'border-red-500' : 'border-neutral-300 dark:border-neutral-700'}`}
+          />
+          <button type="submit" className={`${btn.primary} flex items-center gap-2`}>
+            <Plus size={16} /> Add Semester
+          </button>
+        </div>
+        {semesterError && (
+          <p id="new-semester-label-error" className="mt-1.5 text-sm text-red-600 dark:text-red-400">{semesterError}</p>
+        )}
       </form>
 
       {/* Big table view with all semesters */}
